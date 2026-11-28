@@ -34,7 +34,7 @@ This project follows Clean Architecture principles with a clear separation of co
   ```bash
   dotnet tool install -g Amazon.Lambda.Tools
   ```
-- [Docker](https://www.docker.com/products/docker-desktop) (optional, for containerized development)
+- A MySQL database (see [Database Schema](#database-schema))
 
 ## Getting Started
 
@@ -59,34 +59,14 @@ This project follows Clean Architecture principles with a clear separation of co
    export PROMOTIONAL_AMOUNT="10"
    ```
 
-3. **Restore dependencies**
+3. **Restore, build and test**
    ```bash
    dotnet restore
+   dotnet build
+   dotnet test
    ```
 
-4. **Run locally using Lambda Test Tool**
-   ```bash
-   cd src/ArithmeticCalculatorUserApi.Presentation
-   dotnet lambda run-server
-   ```
-
-The API will be accessible at `http://localhost:5000`.
-
-### Docker Development
-
-1. **Build the Docker image**
-   ```bash
-   docker build -t arithmetic-calculator-user-api .
-   ```
-
-2. **Run the container**
-   ```bash
-   docker run -p 5000:5000 \
-     -e JWT_SECRET_KEY="your-secret-key" \
-     -e MYSQL_CONNECTION_STRING="Server=host.docker.internal;Database=calculator;User=root;Password=password;" \
-     -e PROMOTIONAL_AMOUNT="10" \
-     arithmetic-calculator-user-api
-   ```
+The API is an AWS Lambda behind API Gateway (`Function.FunctionHandler` receives an `APIGatewayProxyRequest`). The repository does not include a local HTTP host, so there is no local server to start; exercise the logic through the unit tests or by invoking the deployed function.
 
 ## Deployment to AWS Lambda
 
@@ -110,13 +90,19 @@ This project includes a CI/CD pipeline using GitHub Actions. To set up:
 1. Add the following secrets to your GitHub repository:
    - `AWS_ACCESS_KEY_ID`
    - `AWS_SECRET_ACCESS_KEY`
-   - `LAMBDA_EXECUTION_ROLE_ARN`
+   - `LAMBDA_EXECUTION_ROLE_ARN` (only used when the function is created)
+   - `LAMBDA_SUBNET_IDS`
+   - `LAMBDA_SECURITY_GROUP_ID`
    - `MYSQL_CONNECTION_STRING`
    - `JWT_SECRET_KEY`
+
+   The workflow (`.github/workflows/ci-cd.yml`) builds and tests on every push and pull request to `main`. The deploy and release job runs **only** through manual `workflow_dispatch`. It applies `--timeout 30 --memory-size 256`, the VPC configuration from the two `LAMBDA_*` secrets and sets `PROMOTIONAL_AMOUNT=80`.
 
 2. See [GitHub Actions Setup](docs/github-actions-setup.md) for detailed configuration.
 
 ## API Endpoints
+
+Routes are matched after normalization: an optional `/api` or `/{stage}/api` prefix is stripped (for example `/dev/api/auth/login` and `/auth/login` are equivalent). See `Presentation/Handlers/UserHandler.cs` and `BaseHandler.cs`.
 
 ### Health Check
 
@@ -124,19 +110,33 @@ This project includes a CI/CD pipeline using GitHub Actions. To set up:
 
 ### Authentication
 
-- **POST /v1/user/auth/register** - Register new user
-- **POST /v1/user/auth/login** - User login
-- **POST /v1/user/auth/refresh** - Refresh authentication token
-- **POST /v1/user/auth/logout** - Logout (invalidate token)
+- **POST /auth/register** - Register new user
+- **POST /auth/login** - User login
+- **POST /auth/refresh** - Refresh authentication token
+- **POST /auth/logout** - Logout (revoke refresh token)
 
 ### User Profile
 
-- **GET /v1/user/profile** - Get authenticated user profile
+- **GET /user/profile** - Get authenticated user profile
 
 ### Account Management
 
-- **POST /v1/user/account/balance** - Add funds to account
-- **PUT /v1/user/account/balance** - Withdraw funds from account
+- **POST /user/account/balance** - Add funds to account
+- **PUT /user/account/balance** - Debit funds from account
+
+## Database Schema
+
+The repository has no migrations or SQL scripts; the MySQL schema must be created separately. The tables below are the ones used by the repositories in `Infrastructure/Persistence` (column types are not defined in this repository):
+
+- `calc_user`: `id`, `username`, `password` (hashed), `name`, `user_status_id` (new users are inserted with status `1`)
+- `user_status`: `id`, `description` (joined to `calc_user` to read the user status)
+- `bank_account`: `id`, `user_id`, `balance`, `currency`, `created_at`, `updated_at`
+- `balance_record`: `id`, `account_id`, `amount`, `type` (`credit` is written on balance additions)
+- `refresh_tokens`: `token`, `user_id`, `expires_at`, `created_at`, `is_revoked`, `revoked_at`
+
+## Known Limitations and Roadmap
+
+- **Session control is not implemented** (issue #1): logging in does not revoke the user's previous sessions or refresh tokens. Only the token presented on logout is revoked.
 
 ## Testing
 
@@ -145,11 +145,11 @@ Run the test suite with:
 dotnet test
 ```
 
-The project includes unit tests for domain, application, and infrastructure layers.
+The solution contains two xUnit test projects: `ArithmeticCalculatorUserApi.Domain.Tests` (DTO and service tests) and `ArithmeticCalculatorUserApi.Infrastructure.Tests` (repository tests). See [tests/README.md](tests/README.md).
 
 ## Configuration
 
-The AWS Lambda configuration is in `aws-lambda-tools-defaults.json`:
+The defaults used by `dotnet lambda` (manual deployment) are in `src/ArithmeticCalculatorUserApi.Presentation/aws-lambda-tools-defaults.json`. The automated deploy workflow applies its own settings instead (timeout 30, memory 256):
 ```json
 {
   "profile": "default",
