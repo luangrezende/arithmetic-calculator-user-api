@@ -8,6 +8,8 @@
 
 A microservice responsible for user management, authentication, and account operations within the Arithmetic Calculator ecosystem. Built on AWS Lambda with .NET 8.
 
+Part of the Arithmetic Calculator system: [UI](https://github.com/luangrezende/arithmetic-calculator-ui) (React) · **User API** (sign-up, JWT login, accounts, this repo) · [Operation API](https://github.com/luangrezende/arithmetic-calculator-operation-api) (the calculations).
+
 ## Features
 
 - **User Management**: Registration, authentication, and profile management
